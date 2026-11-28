@@ -147,7 +147,16 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 	case ToolSearchPulses:
 		return s.searchPulses(ctx, args)
 	case ToolCacheStatus:
+		// No arguments — which still means "none", not "any".
+		if err := decodeArgs(args, &struct{}{}); err != nil {
+			return nil, err
+		}
 		return s.cacheStatus()
+	case ToolGetUsage:
+		if err := decodeArgs(args, &struct{}{}); err != nil {
+			return nil, err
+		}
+		return rawText(UsageDoc()), nil
 	default:
 		// Not reached: the protocol layer refuses a tool it did not register
 		// (-32602), so an unknown tool never reaches the model as a result.

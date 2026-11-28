@@ -63,6 +63,19 @@ func TestOpeningCarriesTheInstructions(t *testing.T) {
 	}
 }
 
+// Organization ADR-021 §4: every tool, including those that take no argument,
+// refuses an argument it does not declare, by name.
+func TestEveryToolRefusesAnUndeclaredArgumentByName(t *testing.T) {
+	cl := openWith(t, famBServe(t), client.Options{})
+	for _, def := range toolDefinitions() {
+		name, _ := def["name"].(string)
+		text, isErr := callText(t, cl, name, `{"no_such_argument":1}`)
+		if !isErr || !strings.Contains(errMessage(t, text), `unknown field "no_such_argument"`) {
+			t.Errorf("%s accepted an undeclared argument: %s", name, text)
+		}
+	}
+}
+
 // encoding/json matches names case-insensitively; the schema does not. Every
 // declared argument, spelt with a capital first letter, is refused by name.
 func TestAnArgumentInAnotherCaseIsRefused(t *testing.T) {

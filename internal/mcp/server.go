@@ -114,11 +114,6 @@ func (s *Server) handle(ctx context.Context, req *mcpserver.Request) (*mcpserver
 
 // callTool runs one tool by name and wraps its result as tools/call content.
 func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage) map[string]any {
-	// get_usage returns the manual itself, which is Markdown rather than a JSON
-	// document — wrapping it in JSON would only make it harder to read.
-	if name == ToolGetUsage {
-		return toolRawText(UsageDoc())
-	}
 	result, err := s.dispatch(ctx, name, args)
 	if err != nil {
 		// Tool failures are results, not protocol errors: the model has to see
@@ -126,8 +121,18 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		// by the client instead.
 		return toolError(err)
 	}
+	// get_usage returns the manual itself, which is Markdown rather than a JSON
+	// document — wrapping it in JSON would only make it harder to read. It is
+	// told apart here, after dispatch, so that it goes through the same
+	// argument check as every other tool.
+	if doc, ok := result.(rawText); ok {
+		return toolRawText(string(doc))
+	}
 	return toolText(result)
 }
+
+// rawText is a tool result that is already the text to return.
+type rawText string
 
 // toolText wraps a payload as MCP text content. Structured data is returned as
 // JSON text because that is what the content protocol carries.
