@@ -32,12 +32,13 @@ Follow the common policy (nlink-jp/mcp's `docs/en/server-migration.md`, v0.3.0) 
    - `tools/*` and unknown methods before initialize are -32602 (an unknown method was -32601), and so are
      `arguments` that is not an object.
    - A request with `"id":null` gets -32600 (a `tools/call` with a null id was taken for a notification and not
-     answered); so does a request without `"jsonrpc"`.
-   - A batch gets -32600 (it was a parse error). A line over 16 MiB gets -32600 and reading goes on (it ended the
+     answered, and `initialize`, `ping` and `tools/list` were answered with a null id); so does a request without
+     `"jsonrpc"`.
+   - A batch gets -32600 (it was a parse error); a parse error is answered "parse error" without the decoder's detail. A line over 16 MiB gets -32600 and reading goes on (it ended the
      server with an error).
    - A panic in a tool is answered -32603 and the server goes on; up to 256 calls wait, more get -32603 "server busy".
    - The version moves from a fixed 2024-11-05 to legacy negotiation and the modern era.
-5. **Cancellation (policy §5)**: `notifications/cancelled` now cancels the call's ctx. A cancelled call stops its OTX request (a test pins it). A degraded result is never cached, and the cache is written whole to a temporary file and renamed, so no entry is ever partial.
+5. **Cancellation (policy §5)**: `notifications/cancelled` now cancels the call's ctx. A cancelled call stops its OTX request (a test pins that the engine's ctx ends), and a cancellation at a later stage stops the call rather than building an incomplete answer. A degraded result is never cached, and the cache is written whole to a temporary file and renamed, so no entry is ever partial.
 6. **Signals (policy §2)**: the `mcp` subcommand passes `Serve` a ctx cancelled by SIGINT and SIGTERM.
 7. **Dependency and version**: `github.com/nlink-jp/mcp` is added; minor (v0.3.0).
 
