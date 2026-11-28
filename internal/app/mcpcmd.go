@@ -5,6 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/nlink-jp/otx-lookup/internal/cache"
 	"github.com/nlink-jp/otx-lookup/internal/config"
@@ -13,8 +16,11 @@ import (
 	"github.com/nlink-jp/otx-lookup/internal/otx"
 )
 
-// runMCP serves the stdio MCP server until stdin closes. MCP has no
-// protocol-level cancel, so a closing stdin is the shutdown signal.
+// notifyContext is signal.NotifyContext; a test stands in for the signal.
+var notifyContext = signal.NotifyContext
+
+// runMCP serves the stdio MCP server until stdin closes, answering every
+// request that arrived, or until SIGINT or SIGTERM.
 func runMCP(args []string, version string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var configPath string
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
@@ -49,7 +55,11 @@ func runMCP(args []string, version string, stdin io.Reader, stdout, stderr io.Wr
 		},
 	}
 
-	if err := srv.Serve(context.Background(), stdin, stdout); err != nil {
+	// SIGINT and SIGTERM cancel the server's ctx: it returns at once and its
+	// cleanup runs (server-migration §2).
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := srv.Serve(ctx, stdin, stdout); err != nil {
 		fmt.Fprintf(stderr, "otx-lookup: mcp: %v\n", err)
 		return exitError
 	}
