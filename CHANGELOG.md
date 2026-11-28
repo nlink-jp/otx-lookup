@@ -6,12 +6,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The MCP server speaks both eras of the protocol** (ADR-0001): the
+  2026-07-28 revision, whose clients probe with `server/discover`, as well as
+  the earlier `initialize` handshake (2025-11-25, 2025-06-18, 2024-11-05). The
+  protocol layer is now the organization's shared module nlink-jp/mcp
+  (organization ADR-030); the tools, their arguments and their results are
+  unchanged.
+
 ### Changed
 
+- An unknown tool is now refused by the protocol (-32602) rather than returned
+  as an `invalid_argument` tool result naming the tool.
+- Protocol details now follow the module:
+  - `tools/list`, `tools/call` and unknown methods before `initialize` are
+    refused with -32602 (an unknown method was -32601);
+  - `arguments` that is not an object is refused with -32602;
+  - a request with `"id":null` gets -32600 (a `tools/call` with a null id was
+    taken for a notification and not answered), and so does one without
+    `"jsonrpc":"2.0"`;
+  - a batch gets -32600 (it was a parse error);
+  - a line over 16 MiB gets -32600 and reading goes on (it ended the server
+    with an error);
+  - a panic in a tool is answered -32603 and the server goes on (it crashed);
+  - up to 256 calls wait behind a running one; more are refused with -32603
+    "server busy";
+  - `notifications/cancelled` now cancels the call.
+    A cancelled call stops its OTX request (a test pins it). A degraded result
+    is never cached, and the cache is written whole to a temporary file and
+    renamed, so no entry is ever partial.
+
+  Requests piped in are still all answered before the server exits at end of
+  input.
 - `make vuln` — and so `make package` — scans every platform in `PLATFORMS`,
   with the environment `build-all` builds each with. It scanned the host's
   build alone, so an advisory in a Linux- or Windows-only package could not
   stop a release.
+
+### Fixed
+
+- An argument spelt in another case (`{"Indicator": ...}`) was accepted as the declared one; it is now refused by name, for every tool.
+- SIGINT or SIGTERM ended the MCP server by killing the process; a signal now ends it through its context, so its cleanup runs.
+- `get_usage` and `cache_status` accepted any argument: get_usage was answered before the argument check and cache_status read none. Both now refuse an undeclared argument by name, as every other tool does (organization ADR-021 §4).
+- `cache clear` left behind the temp file a write leaves when the process ends part-way (a SIGTERM past the shutdown grace, a crash); it now removes it too, and counts entries only.
 
 ## [0.2.2] - 2026-11-14
 

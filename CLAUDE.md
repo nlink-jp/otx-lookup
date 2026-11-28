@@ -27,7 +27,9 @@ make e2e         # live tests against the real OTX API (network required)
 make check       # lint + test + build-all
 ```
 
-Go 1.27.4+. **No external dependencies — standard library only.**
+Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
+modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
+protocol, organization ADR-030; ADR-0001).
 
 ## Architecture
 
@@ -39,7 +41,7 @@ internal/cache/         Fixed-TTL JSON-file cache, atomic writes, TTL applied at
 internal/config/        Sectioned-TOML subset + OTX_LOOKUP_* / OTX_API_KEY resolution
 internal/engine/        classify → cache → otx → context aggregation; shared by CLI + MCP
 internal/app/           Dispatch + lookup/pulse/search/cache/mcp; text and JSON rendering
-internal/mcp/           Zero-dep stdio JSON-RPC 2.0 server; embedded get_usage manual
+internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001); embedded get_usage manual
 e2e/                    Live tests behind the `e2e` build tag
 ```
 
