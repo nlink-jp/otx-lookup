@@ -176,6 +176,11 @@ func (e *Engine) Lookup(ctx context.Context, target string, opts Options) (*Resu
 		res.TriedTypes = append(res.TriedTypes, string(t))
 		g, cached, err := e.general(ctx, ind, t, opts.Refresh)
 		if err != nil {
+			// A cancellation is not a failed type: the caller abandoned the
+			// call, so it stops here (server-migration §5).
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -202,6 +207,9 @@ func (e *Engine) Lookup(ctx context.Context, target string, opts Options) (*Resu
 
 	e.fill(res, general, chosen, limit)
 	e.fetchExtraSections(ctx, res, ind, chosen, opts)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	res.Requests = e.Fetcher.Requests()
 	return res, nil
 }
@@ -275,6 +283,10 @@ func (e *Engine) fetchExtraSections(ctx context.Context, res *Result, ind indica
 		}
 		raw, err := e.Fetcher.IndicatorSection(ctx, string(t), ind.Value, s)
 		if err != nil {
+			// A cancellation ends the loop; Lookup reports it.
+			if ctx.Err() != nil {
+				return
+			}
 			res.Degraded = append(res.Degraded, fmt.Sprintf("%s: %v", s, err))
 			continue
 		}

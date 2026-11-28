@@ -149,6 +149,11 @@ func (e *Engine) fillIndicators(ctx context.Context, pf PulseFetcher, res *Pulse
 	}
 	if e.Fetcher.HasKey() {
 		page, err := pf.PulseIndicatorPage(ctx, id, pageNo, opts.Limit)
+		// A cancellation is not a failed page: no fallback is built for a
+		// caller that abandoned the call (server-migration §5).
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			res.Indicators = page.Results
 			res.IndicatorsHeld = page.Count
