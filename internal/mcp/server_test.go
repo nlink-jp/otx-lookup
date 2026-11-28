@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -66,11 +67,9 @@ func newServer(t *testing.T, stub *stubEngine) (*Server, *stubEngine) {
 // converse feeds newline-delimited requests and returns the decoded responses.
 func converse(t *testing.T, s *Server, requests ...string) []map[string]any {
 	t.Helper()
-	var out bytes.Buffer
-	in := strings.NewReader(strings.Join(requests, "\n") + "\n")
-	if err := s.Serve(context.Background(), in, &out); err != nil {
-		t.Fatalf("Serve: %v", err)
-	}
+	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
+		return s.Serve(ctx, in, w)
+	}, strings.Join(requests, "\n"))
 	var responses []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
 		if line == "" {
@@ -110,18 +109,13 @@ func TestInitializeAndToolsList(t *testing.T) {
 	s, _ := newServer(t, &stubEngine{})
 	responses := converse(t, s,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 	)
-	// The notification must not be answered.
 	if len(responses) != 2 {
 		t.Fatalf("got %d responses, want 2 (a notification must not be answered)", len(responses))
 	}
 
 	init := responses[0]["result"].(map[string]any)
-	if init["protocolVersion"] != protocolVersion {
-		t.Errorf("protocolVersion = %v", init["protocolVersion"])
-	}
 	if info := init["serverInfo"].(map[string]any); info["name"] != "otx-lookup" || info["version"] != "test" {
 		t.Errorf("serverInfo = %v", info)
 	}
@@ -280,35 +274,15 @@ func TestToolFailureIsAResultNotAProtocolError(t *testing.T) {
 	}
 }
 
-func TestUnknownToolAndMethod(t *testing.T) {
+// An unknown tool is the protocol module's to refuse (-32602); it no longer
+// reaches dispatch as an isError result.
+func TestUnknownToolIsAProtocolError(t *testing.T) {
 	s, _ := newServer(t, &stubEngine{})
 	responses := converse(t, s,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"nosuch/method"}`)
-
-	payload, isErr := toolPayload(t, responses[0])
-	if !isErr || !strings.Contains(payload["message"].(string), "nope") {
-		t.Errorf("unknown tool: %v", payload)
-	}
-	if _, ok := responses[1]["error"]; !ok {
-		t.Error("an unknown method should be a JSON-RPC error")
-	}
-}
-
-// A malformed frame must be answered, or the client waits forever.
-func TestMalformedFrameGetsAParseError(t *testing.T) {
-	s, _ := newServer(t, &stubEngine{})
-	responses := converse(t, s, `{not json`, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
-	if len(responses) != 2 {
-		t.Fatalf("got %d responses, want 2", len(responses))
-	}
-	errObj, ok := responses[0]["error"].(map[string]any)
-	if !ok || errObj["code"].(float64) != -32700 {
-		t.Errorf("malformed frame response = %v", responses[0])
-	}
-	// And the session must continue.
-	if _, ok := responses[1]["result"]; !ok {
-		t.Error("the session did not continue after a malformed frame")
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}`)
+	e, _ := responses[0]["error"].(map[string]any)
+	if e == nil || int(e["code"].(float64)) != -32602 {
+		t.Errorf("unknown tool: %v, want -32602", responses[0])
 	}
 }
 

@@ -1,20 +1,24 @@
 package mcp
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
+	"log/slog"
+	"os"
+
+	"github.com/nlink-jp/mcp"
+	mcpserver "github.com/nlink-jp/mcp/server"
 
 	"github.com/nlink-jp/otx-lookup/internal/cache"
 	"github.com/nlink-jp/otx-lookup/internal/config"
 	"github.com/nlink-jp/otx-lookup/internal/engine"
 )
 
-// protocolVersion is the MCP revision this server speaks.
-const protocolVersion = "2024-11-05"
+// serverName is the name the server reports when a client opens it, and what
+// a client lists the server as.
+const serverName = "otx-lookup"
 
 // Engine is the subset of the shared core the tools need. Both faces go through
 // the same engine, so an agent and a human cannot get different answers.
@@ -29,7 +33,9 @@ type Engine interface {
 // key is baked into the client at construction.
 type EngineFactory func(anonymous bool) Engine
 
-// Server is a stdio JSON-RPC 2.0 MCP server.
+// Server serves the engine as MCP tools over stdio. The protocol — both eras,
+// framing, versions, cancellation — is nlink-jp/mcp's (organization ADR-030);
+// this type holds the tools.
 type Server struct {
 	Cfg     *config.Config
 	Cache   *cache.Store
@@ -37,131 +43,90 @@ type Server struct {
 	New     EngineFactory
 }
 
-// Serve reads newline-delimited JSON-RPC messages until stdin closes.
-//
-// MCP has no protocol-level cancel, so a closing stdin is the shutdown signal.
+// Serve runs the server until stdin reaches EOF (answering every request that
+// arrived), ctx is cancelled, or a write to stdout fails.
 func (s *Server) Serve(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	if stdin == nil {
 		return fmt.Errorf("no input stream: the MCP server reads JSON-RPC from stdin")
 	}
-	sc := bufio.NewScanner(stdin)
-	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	enc := json.NewEncoder(stdout)
+	ts, err := s.toolServer()
+	if err != nil {
+		return err
+	}
+	return ts.Serve(ctx, stdin, stdout)
+}
 
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+// toolServer registers toolDefinitions, in order, on a fresh protocol server;
+// each handler calls callTool. One is built per Serve.
+func (s *Server) toolServer() (*mcpserver.ToolServer, error) {
+	ts, err := mcpserver.New(mcpserver.Info{
+		Server:       mcp.Implementation{Name: serverName, Version: s.Version},
+		Instructions: instructions,
+	}, mcpserver.Options{
+		// One call at a time, as before the module: the engine's cache and its request pacing assume it.
+		Workers: 1,
+		// Calls sent side by side wait, as they did before the module: the
+		// default of 16 would refuse the 17th as "server busy".
+		QueueDepth: 256,
+		Logger:     slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, def := range toolDefinitions() {
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return nil, fmt.Errorf("tool %v: %w", def["name"], err)
 		}
-		var req request
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			// A malformed frame gets a parse error with a null id, per the
-			// JSON-RPC spec. Staying silent would hang the client.
-			if err := enc.Encode(errorResponse(nil, -32700, "parse error: "+err.Error())); err != nil {
-				return err
-			}
-			continue
+		name, okName := def["name"].(string)
+		desc, okDesc := def["description"].(string)
+		if !okName || !okDesc {
+			return nil, fmt.Errorf("tool %v: name and description must be strings", def["name"])
 		}
-		resp, ok := s.handle(ctx, &req)
-		if !ok {
-			continue // a notification: no reply
-		}
-		if err := enc.Encode(resp); err != nil {
-			return err
+		if err := ts.AddTool(mcpserver.Tool{Name: name, Description: desc, InputSchema: schema}, s.handle); err != nil {
+			return nil, err
 		}
 	}
-	return sc.Err()
+	return ts, nil
 }
 
-type request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params"`
-}
-
-type response struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func errorResponse(id json.RawMessage, code int, msg string) response {
-	return response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}}
-}
-
-func okResponse(id json.RawMessage, result any) response {
-	return response{JSONRPC: "2.0", ID: id, Result: result}
-}
-
-// handle dispatches one message. The second return value is false for
-// notifications, which must not be answered.
-func (s *Server) handle(ctx context.Context, req *request) (response, bool) {
-	isNotification := len(req.ID) == 0 || string(req.ID) == "null"
-
-	switch req.Method {
-	case "initialize":
-		return okResponse(req.ID, map[string]any{
-			"protocolVersion": protocolVersion,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "otx-lookup", "version": s.Version},
-			"instructions":    instructions,
-		}), true
-
-	case "notifications/initialized", "notifications/cancelled":
-		return response{}, false
-
-	case "ping":
-		return okResponse(req.ID, map[string]any{}), true
-
-	case "tools/list":
-		return okResponse(req.ID, map[string]any{"tools": toolDefinitions()}), true
-
-	case "tools/call":
-		if isNotification {
-			return response{}, false
-		}
-		return s.callTool(ctx, req), true
-
-	default:
-		if isNotification {
-			return response{}, false
-		}
-		return errorResponse(req.ID, -32601, "method not found: "+req.Method), true
+// handle runs one tools/call: callTool builds the result, and it is copied
+// into the protocol's shape. The protocol layer has already refused an unknown
+// tool and arguments that are not an object.
+func (s *Server) handle(ctx context.Context, req *mcpserver.Request) (*mcpserver.Result, error) {
+	res := s.callTool(ctx, req.Name, req.Arguments)
+	out := &mcpserver.Result{IsError: res["isError"] == true}
+	// toolText, toolRawText and toolError build content as []map[string]any;
+	// anything else is a programming error, not an empty success.
+	blocks, ok := res["content"].([]map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("tool %s: result content is %T", req.Name, res["content"])
 	}
-}
-
-type callParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-}
-
-func (s *Server) callTool(ctx context.Context, req *request) response {
-	var p callParams
-	if len(req.Params) > 0 {
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			return errorResponse(req.ID, -32602, "invalid params: "+err.Error())
+	for _, b := range blocks {
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return nil, err
 		}
+		out.Content = append(out.Content, raw)
 	}
+	return out, nil
+}
+
+// callTool runs one tool by name and wraps its result as tools/call content.
+func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage) map[string]any {
 	// get_usage returns the manual itself, which is Markdown rather than a JSON
 	// document — wrapping it in JSON would only make it harder to read.
-	if p.Name == ToolGetUsage {
-		return okResponse(req.ID, toolRawText(UsageDoc()))
+	if name == ToolGetUsage {
+		return toolRawText(UsageDoc())
 	}
-	result, err := s.dispatch(ctx, p.Name, p.Arguments)
+	result, err := s.dispatch(ctx, name, args)
 	if err != nil {
 		// Tool failures are results, not protocol errors: the model has to see
 		// them and decide what to do, and a JSON-RPC error would be swallowed
 		// by the client instead.
-		return okResponse(req.ID, toolError(err))
+		return toolError(err)
 	}
-	return okResponse(req.ID, toolText(result))
+	return toolText(result)
 }
 
 // toolText wraps a payload as MCP text content. Structured data is returned as

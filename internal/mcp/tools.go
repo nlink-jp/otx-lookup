@@ -148,9 +148,9 @@ func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage
 	case ToolCacheStatus:
 		return s.cacheStatus()
 	default:
-		// get_usage never reaches here: it returns Markdown and is answered
-		// before dispatch.
-		return nil, argErrorf("unknown tool %q; call tools/list for the available tools", name)
+		// Not reached: the protocol layer refuses a tool it did not register
+		// (-32602), so an unknown tool never reaches the model as a result.
+		return nil, argErrorf("unknown tool %q", name)
 	}
 }
 
