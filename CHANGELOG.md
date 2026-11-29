@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **A redirect to another host no longer carries the API key.** net/http
+  forwards a custom header such as `X-OTX-API-KEY` to whatever host a
+  redirect names (it strips only `Authorization` and `Cookie`), so an answer
+  redirecting elsewhere would have sent the key there. A redirect to another
+  host now drops the key, and one from https to http is refused; a redirect
+  within the API's own host works as before. This covers the CLI and the MCP
+  server alike.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

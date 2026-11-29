@@ -73,11 +73,30 @@ func New(baseURL, apiKey string, timeout time.Duration, maxPerHour int, userAgen
 		BaseURL:   strings.TrimRight(baseURL, "/"),
 		APIKey:    apiKey,
 		UserAgent: userAgent,
-		HTTP:      &http.Client{Timeout: timeout},
+		HTTP:      &http.Client{Timeout: timeout, CheckRedirect: keyStaysHome},
 		Now:       time.Now,
 		Sleep:     time.Sleep,
 		limiter:   &limiter{max: maxPerHour, window: time.Hour},
 	}
+}
+
+// keyStaysHome is the client's redirect policy. net/http forwards a custom
+// header such as X-OTX-API-KEY to whatever host a redirect names — it strips
+// only Authorization and Cookie — so a redirect to another host drops the
+// key, and one from https to http is refused. A redirect within the API's own
+// host keeps working, key and all.
+func keyStaysHome(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("otx: stopped after 10 redirects")
+	}
+	first := via[0]
+	if first.URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("otx: refused a redirect from https to " + req.URL.Scheme)
+	}
+	if req.URL.Host != first.URL.Host {
+		req.Header.Del("X-OTX-API-KEY")
+	}
+	return nil
 }
 
 // HasKey reports whether the client is authenticated.
