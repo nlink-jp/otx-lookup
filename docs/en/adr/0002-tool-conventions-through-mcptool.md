@@ -39,7 +39,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, through v0.1.5). The 
 | OTX's failures | `bad_request`, `auth_required`, `not_found`, `rate_limited`, `upstream_error`, `network_error`, `decode_error` | unchanged | — |
 | The result cannot be encoded, an internal error | `invalid_argument` | `internal_error` (mcptool) | — |
 
-   - Messages stay as they are, the engine's checks' included. A call without a required argument is refused by mcptool, so its message changes from `… is required` to mcptool's `missing required argument "…"` (a blank argument keeps today's message).
+   - Messages stay as they are, the engine's checks' included. A call without a required argument is refused by mcptool, so its message changes from `… is required` to mcptool's `missing required argument "…"` (a blank argument keeps today's message). A result that cannot be encoded is worded mcptool's `the result could not be encoded` instead of `encode result: …`.
    - The engine says which argument it refused with `engine.ArgError` (`indicator`, `sections`, `pulse_id`). The message stays the check's own, which the error wraps. The handler only turns that into the argument's name and copies no check. The CLI reads only the message and `otx.Code`, so its behaviour does not change.
    - An OTX failure (`otx.Error`) keeps its code. Anything else is mcptool's `internal_error`.
    - `get_usage` still returns the manual as plain text (`mcptool.Text`).
@@ -57,7 +57,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, through v0.1.5). The 
 - A value's JSON is one line (no more indentation). The values are the same.
 - `<`, `>` and `&` arrive as they are, not as `\u003c`, `\u003e`, `\u0026`. The values are the same. Concretely:
   - result values: the echoed `query` (a URL indicator can hold `&`); the pulse names, descriptions, authors, tags, references and other text the community wrote; the extra `sections` OTX answered, returned as they are.
-  - error texts: OTX's error bodies, and the checks' messages that quote the caller's indicator.
+  - error texts: OTX's error bodies; OTX failure messages that quote the request path (which holds the caller's indicator or pulse_id — a URL indicator can hold `&`); the request URL in a `network_error`'s `request …` message (a search always holds `&`); the checks' and decoder's messages that quote the caller's indicator, `sections` name, pulse_id or query; mcptool's `unknown argument "…"`, which quotes the caller's name.
 - Argument errors take the codes in the table above, with the name in `details.argument`. An unknown name or a wrong type reads `unknown argument "…"` or `argument "…" must be …`.
 - In a call with several errors, the one reported first may change (unknown, then required, then type).
 - The recovery table in the manual (`usage.md`) is rewritten with the codes above.
@@ -68,6 +68,7 @@ These changes go in one commit. Each comes from replacing the shell with mcptool
 
 - A failure that was neither the caller's nor OTX's (a result that could not be encoded, an internal error) came back as `invalid_argument`, telling the caller to fix arguments that were fine. It is `internal_error` (item 2 above).
 - A redirect to another host carried the `X-OTX-API-KEY` header (net/http forwards custom headers other than `Authorization` and `Cookie` to the redirect's host; measured in a test). A redirect to another host now drops the key, and one from https to http is refused (the `security(otx)` commit).
+- The MCP server's diagnostics (a stdin that cannot be read, a malformed request) went to the process's stderr, not to the one the `mcp` subcommand was given (the defect vpn-lookup fixed in v0.2.0). They come in through `Server.Log` and go to the subcommand's stderr (the `fix(mcp)` commit; found by the independent pass).
 
 ## Consequences
 

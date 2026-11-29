@@ -39,7 +39,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 | OTX の失敗 | `bad_request`・`auth_required`・`not_found`・`rate_limited`・`upstream_error`・`network_error`・`decode_error` | いまのまま | — |
 | 結果を書き出せない・内部の誤り | `invalid_argument` | `internal_error`（mcptool） | — |
 
-   - 文言は、いまの文をそのまま使う（エンジンの検査の文も、そのまま）。必須の引数の無い呼び出しは mcptool が断るので、文言が `… is required` から mcptool の `missing required argument "…"` になる（空白だけの引数は、いまの文のまま）。
+   - 文言は、いまの文をそのまま使う（エンジンの検査の文も、そのまま）。必須の引数の無い呼び出しは mcptool が断るので、文言が `… is required` から mcptool の `missing required argument "…"` になる（空白だけの引数は、いまの文のまま）。結果を書き出せないときの文言は、`encode result: …` から mcptool の `the result could not be encoded` になる。
    - エンジンは、断った引数を `engine.ArgError`（`indicator`・`sections`・`pulse_id`）で知らせる。文はエンジンの検査の文のままで、誤りはそれを包む。ハンドラはそれを引数の名前に直すだけで、検査を写さない。CLI は誤りの文と `otx.Code` しか見ないので、振る舞いは変わらない。
    - OTX の誤り（`otx.Error`）は、そのコードのまま返す。どちらでもない誤りは、mcptool の `internal_error` にする。
    - `get_usage` は、これまでどおり説明書を平文で返す（`mcptool.Text`）。
@@ -57,7 +57,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 - 値の JSON が 1 行になる（字下げをやめる）。値は同じ。
 - `<`・`>`・`&` が逃がされずに届く。`\u003c`・`\u003e`・`\u0026` ではなく、そのまま届く。値は同じ。具体的には次のものである。
   - 結果の値: 写した `query`（URL の指標は `&` を含みうる）、共同体が書いたパルスの名前・説明・作者・タグ・参照などの文、追加で求めた `sections` の OTX の答え（そのまま返す）。
-  - 誤りの文: OTX の誤りの本文、呼び出し側の指標を引用する検査の文。
+  - 誤りの文: OTX の誤りの本文、要求の path を引用する OTX の失敗の文（path は呼び出し側の指標や pulse_id を持ち、URL の指標は `&` を含みうる）、`network_error` の `request …` の文に入る要求の URL（検索は必ず `&` を含む）、呼び出し側の指標・`sections` の名前・pulse_id・問い合わせを引用する検査と読み取りの誤りの文、呼び出し側の名前を引用する mcptool の `unknown argument "…"`。
 - 引数の誤りのコードが、上の表のとおりになり、`details.argument` に名前が入る。未知の名前・型の誤りの文言は `unknown argument "…"`・`argument "…" must be …` になる。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
 - 説明書（`usage.md`）の回復の表を、上のコードで書き直す。
@@ -68,6 +68,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 
 - 呼び出し側の誤りでも OTX の誤りでもない失敗（結果を書き出せない、内部の誤り）が `invalid_argument` で返り、正しい引数を直せと読ませていた。`internal_error` にした（上の 2）。
 - 他のホストへのリダイレクトが `X-OTX-API-KEY` の見出しを運んでいた（net/http は、`Authorization`・`Cookie` 以外の独自の見出しをリダイレクト先へそのまま送る。試験で実測した）。他のホストへのリダイレクトでは鍵を落とし、https から http へのリダイレクトは断るようにした（`security(otx)` のコミット）。
+- MCP サーバの診断（読めない標準入力、壊れた要求）が、`mcp` サブコマンドに渡した stderr ではなく、プロセスの stderr に出ていた（vpn-lookup が v0.2.0 で直したのと同じ不具合）。`Server.Log` で受け取り、サブコマンドの stderr に出すようにした（`fix(mcp)` のコミット。独立検証で見つかった）。
 
 ## Consequences
 
