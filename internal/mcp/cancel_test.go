@@ -13,7 +13,6 @@ import (
 
 // waitingEngine's Lookup waits for its ctx.
 type waitingEngine struct {
-	stubEngine
 	cancelled chan error
 }
 
