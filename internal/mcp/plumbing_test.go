@@ -72,3 +72,32 @@ func TestTheToolOrderIsPinned(t *testing.T) {
 		t.Errorf("tools = %v, want %s", got, want)
 	}
 }
+
+// references_top raises the reference cut as context_top raises the
+// aggregate's: the default keeps 25 and counts the rest, a larger value keeps
+// that many, -1 keeps them all.
+func TestReferencesTopRaisesTheReferenceCut(t *testing.T) {
+	refs := make([]string, 60)
+	for i := range refs {
+		refs[i] = "https://ref.test/" + strings.Repeat("r", i+1)
+	}
+	for _, c := range []struct {
+		args          string
+		kept, omitted int
+	}{
+		{`{"indicator":"evil.test"}`, referencesTopN, 60 - referencesTopN},
+		{`{"indicator":"evil.test","references_top":40}`, 40, 20},
+		{`{"indicator":"evil.test","references_top":-1}`, 60, 0},
+	} {
+		s, _ := newServer(t, &stubEngine{lookup: &engine.Result{Query: "evil.test", Type: "domain", References: refs}})
+		text, isErr := callText(t, openWith(t, s, client.Options{}), ToolLookupIndicator, c.args)
+		var got struct {
+			References        []string `json:"references"`
+			ReferencesOmitted int      `json:"references_omitted"`
+		}
+		_ = json.Unmarshal([]byte(text), &got)
+		if isErr || len(got.References) != c.kept || got.ReferencesOmitted != c.omitted {
+			t.Errorf("%s: kept %d omitted %d, want %d and %d", c.args, len(got.References), got.ReferencesOmitted, c.kept, c.omitted)
+		}
+	}
+}
