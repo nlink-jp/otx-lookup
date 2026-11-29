@@ -30,6 +30,9 @@ type stubEngine struct {
 	lastOpts   engine.Options
 	lastPulse  engine.PulseOptions
 	lastQuery  string
+	lastID     string
+	lastPage   int
+	lastLimit  int
 }
 
 func (s *stubEngine) Lookup(_ context.Context, target string, opts engine.Options) (*engine.Result, error) {
@@ -38,12 +41,12 @@ func (s *stubEngine) Lookup(_ context.Context, target string, opts engine.Option
 }
 
 func (s *stubEngine) Pulse(_ context.Context, id string, opts engine.PulseOptions) (*engine.PulseResult, error) {
-	s.lastPulse = opts
+	s.lastID, s.lastPulse = id, opts
 	return s.pulse, s.err
 }
 
 func (s *stubEngine) Search(_ context.Context, query string, page, limit int) (*engine.SearchResult, error) {
-	s.lastQuery = query
+	s.lastQuery, s.lastPage, s.lastLimit = query, page, limit
 	return s.search, s.err
 }
 
