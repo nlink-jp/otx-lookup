@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 
@@ -39,14 +40,17 @@ type Server struct {
 	Cache   *cache.Store
 	Version string
 	New     EngineFactory
+	// Log receives the protocol layer's diagnostics (Warn and above); nil
+	// means os.Stderr. stdout belongs to the JSON-RPC stream.
+	Log io.Writer
 }
 
 // Build returns the MCP server, its tools registered in toolDefinitions'
 // order. Serve it with mcptool/serve's Run. Diagnostics (Warn and above) go
-// to stderr: stdout belongs to the JSON-RPC stream.
+// to s.Log, or to os.Stderr: stdout belongs to the JSON-RPC stream.
 func (s *Server) Build() (*mcptool.Server, error) {
 	ms, err := mcptool.New(mcptool.Info{Name: serverName, Version: s.Version, Instructions: instructions}, mcptool.Options{
-		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Logger: slog.New(slog.NewTextHandler(s.logTo(), &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {
 		return nil, err
@@ -55,4 +59,12 @@ func (s *Server) Build() (*mcptool.Server, error) {
 		return nil, err
 	}
 	return ms, nil
+}
+
+// logTo is where the protocol layer's diagnostics go.
+func (s *Server) logTo() io.Writer {
+	if s.Log != nil {
+		return s.Log
+	}
+	return os.Stderr
 }

@@ -36,6 +36,7 @@ func runMCP(args []string, version string, stdin io.Reader, stdout, stderr io.Wr
 	store := &cache.Store{Dir: cfg.CacheDir}
 
 	srv := &mcp.Server{
+		Log:     stderr,
 		Cfg:     cfg,
 		Cache:   store,
 		Version: version,
