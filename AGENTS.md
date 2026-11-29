@@ -31,7 +31,7 @@ make vuln            # govulncheck over the build; `make package` runs it first 
 make verify-release  # gate: notarized, fresh, runs at this version, clean linux archives (run before upload)
 ```
 
-Go 1.27.4. No third-party dependencies: the standard library and the organization's module `github.com/nlink-jp/mcp` (organization ADR-030; ADR-0001). Other shared code
+Go 1.27.4. No third-party dependencies: the standard library and the organization's modules `github.com/nlink-jp/mcp` for the MCP protocol (organization ADR-030; ADR-0001) and `github.com/nlink-jp/mcptool` for the tool conventions (organization ADR-031; ADR-0002). Other shared code
 (the release scripts, the sectioned-TOML reader) is vendored from sibling projects rather than imported, matching the series.
 
 ## Tests
@@ -86,7 +86,7 @@ internal/config/             Sectioned-TOML subset + OTX_LOOKUP_* / OTX_API_KEY 
 internal/engine/             Shared core: classify, cache, fetch, aggregate campaign context
 internal/app/                CLI shell: subcommand dispatch, flags, text/JSON rendering
                              (auth.go holds `auth check`, the only key validator)
-internal/mcp/                MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001) + embedded usage.md
+internal/mcp/                MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0001, ADR-0002) + embedded usage.md
 e2e/                         Live tests behind the `e2e` build tag
 docs/{en,ja}/                RFP (the design record)
 ```
@@ -133,20 +133,32 @@ docs/{en,ja}/                RFP (the design record)
   ADR-021 §10). `closeSchemas` applies it as one pass over the finished tool
   list rather than per literal, so a tool added later cannot forget it, and
   `TestEveryToolSchemaIsClosed` reads the schemas back off `tools/list`. The
-  closed schema and `decodeArgs`' `DisallowUnknownFields` are two halves of one
-  contract — the schema stops a mistyped argument at the client, the decoder
-  stops it at the server — so do not drop either. Only the top level is closed.
+  closed schema and mcptool's decoding are two halves of one contract — the
+  schema stops a mistyped argument at the client, mcptool stops it at the
+  server (`mcptool.Add` also refuses to register an open schema) — so do not
+  drop either. Only the top level is closed.
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030 §6).
-  `internal/mcp` never handles `initialize` or `server/discover` itself: `Serve`
-  registers `toolDefinitions()` on a `server.ToolServer` and each handler calls
-  `callTool`. Tests replay their requests through the module's `client`
-  (`clienttest_test.go`) and run its three probe clients; do not write the
-  handshake by hand in a test. Before initialize, `tools/*` is -32602 — the
-  module's rule, not a defect. Argument names are matched exactly
-  (`decodeArgs`, `argNames`).
+- **A redirect must not carry the key.** net/http forwards every header but
+  `Authorization` and `Cookie` to a redirect's host, `X-OTX-API-KEY`
+  included. `otx.New`'s client has `CheckRedirect: keyStaysHome`, which drops
+  the key for another host and refuses https → http;
+  `TestARedirectToAnotherHostDropsTheKey` pins it.
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0001, ADR-0002; organization ADR-030, ADR-031). `internal/mcp` never
+  handles `initialize` or decodes arguments itself: `(*Server).Build` registers
+  `toolDefinitions()` with `mcptool.Add` / `AddNoArgs` (the argument structs'
+  names must be the schema's — registration checks it), and `runMCP` runs it
+  with `serve.Run`. The engine says which argument it refused
+  (`engine.ArgError`: indicator, sections, pulse_id) and `toolError` maps it
+  to `invalid_arguments` naming it; an `otx.Error` keeps its code; anything
+  else is `internal_error`. Do not copy an engine check into a handler. Tests
+  run on `mcptool/tooltest` (`clienttest_test.go`: `openWith`, `toolErr`,
+  `serveOverClient` for the tests written as request lines, the probe matrix,
+  the schema contract); compare codes and messages whole —
+  `invalid_arguments` contains `invalid_argument`, the retired code. Before
+  initialize, `tools/*` is -32602 — the module's rule, not a defect.
 
 These were measured against the live API on 2026-08-09. Re-verify before
 trusting any of them a year from now.

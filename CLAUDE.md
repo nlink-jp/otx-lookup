@@ -29,7 +29,8 @@ make check       # lint + test + build-all
 
 Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
 modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
-protocol, organization ADR-030; ADR-0001).
+protocol, organization ADR-030, ADR-0001; `github.com/nlink-jp/mcptool` for the
+tool conventions, organization ADR-031, ADR-0002).
 
 ## Architecture
 
@@ -41,7 +42,7 @@ internal/cache/         Fixed-TTL JSON-file cache, atomic writes, TTL applied at
 internal/config/        Sectioned-TOML subset + OTX_LOOKUP_* / OTX_API_KEY resolution
 internal/engine/        classify → cache → otx → context aggregation; shared by CLI + MCP
 internal/app/           Dispatch + lookup/pulse/search/cache/mcp; text and JSON rendering
-internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001); embedded get_usage manual
+internal/mcp/           MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0001, ADR-0002); embedded get_usage manual
 e2e/                    Live tests behind the `e2e` build tag
 ```
 
@@ -97,7 +98,9 @@ the engine's clock and sleep injected) so tests are deterministic and offline.
   `submit_url`** — uploading a sample or URL tells a third party what the
   organization is looking at.
 - **The key is a secret.** Sent only in the `X-OTX-API-KEY` header; never in a
-  URL, never logged. `config.toml` is gitignored.
+  URL, never logged, and never across a redirect to another host (net/http
+  forwards custom headers there; the client's `keyStaysHome` drops it and
+  refuses https → http). `config.toml` is gitignored.
 - **Engine is shared** by CLI and MCP so their behaviour cannot diverge.
 
 ## Status
