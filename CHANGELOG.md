@@ -21,12 +21,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     argument "…"` and an unknown or wrong-typed one `unknown argument "…"` /
     `argument "…" must be …`. OTX's own codes (`bad_request`,
     `auth_required`, `not_found`, `rate_limited`, `upstream_error`,
-    `network_error`, `decode_error`) stay.
+    `network_error`, `decode_error`) stay; an encode failure is worded
+    mcptool's `the result could not be encoded`.
   - Results are JSON on one line (no indentation), and `<`, `>` and `&` arrive
     unescaped: in result values (the echoed query, and the pulse names,
     descriptions, authors, tags, references and other text the community
-    wrote, and the extra `sections` OTX answered) and in error messages (upstream's own text, and those that quote
-    the caller's indicator). The values are the same.
+    wrote, and the extra `sections` OTX answered) and in error messages
+    (upstream's own text, a request path or URL, and those that quote the
+    caller's indicator, section, pulse id, query or argument name). The values
+    are the same.
   - With several problems in one call, the first one reported may change
     (unknown → missing → type).
 
