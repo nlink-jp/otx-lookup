@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -94,10 +95,19 @@ func TestReferencesTopRaisesTheReferenceCut(t *testing.T) {
 		var got struct {
 			References        []string `json:"references"`
 			ReferencesOmitted int      `json:"references_omitted"`
+			Note              string   `json:"note"`
 		}
 		_ = json.Unmarshal([]byte(text), &got)
 		if isErr || len(got.References) != c.kept || got.ReferencesOmitted != c.omitted {
 			t.Errorf("%s: kept %d omitted %d, want %d and %d", c.args, len(got.References), got.ReferencesOmitted, c.kept, c.omitted)
+			continue
+		}
+		// The first ones are kept, in order: the cut drops the tail.
+		if strings.Join(got.References, " ") != strings.Join(refs[:c.kept], " ") {
+			t.Errorf("%s: kept %v, want the first %d", c.args, got.References, c.kept)
+		}
+		if c.omitted > 0 && !strings.Contains(got.Note, fmt.Sprintf("%d references were omitted", c.omitted)) {
+			t.Errorf("%s: the note does not count the omitted references: %q", c.args, got.Note)
 		}
 	}
 }
