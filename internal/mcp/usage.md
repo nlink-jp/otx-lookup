@@ -143,11 +143,15 @@ A query sent with a key is recorded against the operator's OTX account. Pass
 
 ## Errors
 
-Tool errors come back as `{"code": ..., "message": ...}` with `isError: true`.
+Tool errors come back as `{"code": ..., "message": ..., "details": ...}` with
+`isError: true`; an argument error names the argument in `details.argument`.
+Argument names match exactly, case included.
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `invalid_argument` | The arguments were wrong — a missing `indicator`, an unknown field, an unparseable target. | Fix the call. The message names the problem. |
+| `invalid_arguments` | An argument was wrong — an unknown name, a wrong JSON type, a blank `indicator` / `pulse_id` / `query`, an unparseable target, a section the indicator type does not have. `details.argument` names it. Nothing was sent. | Fix that argument. The message names the problem. |
+| `missing_argument` | A required argument (`indicator`, `pulse_id`, `query`) was left out. `details.argument` names it. | Give it. |
+| `internal_error` | A failure of the server's own (a result that could not be encoded). | Report it; calling again will not help. |
 | `bad_request` | Upstream rejected the indicator itself as malformed. | Check the indicator. Do not retry unchanged. |
 | `auth_required` | The endpoint needs an API key. | Use `lookup_indicator` / `get_pulse`, which do not, or tell the operator to configure `OTX_LOOKUP_API_KEY`. |
 | `not_found` | No such pulse or hash in OTX. | For a hash this is a real answer: OTX has never seen it. |

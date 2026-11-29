@@ -120,7 +120,7 @@ it exits at end of input.
 otx-lookup mcp
 ```
 
-Tools: `lookup_indicator`, `get_pulse`, `search_pulses`, `cache_status`, `get_usage`. **Call `get_usage` first** — it returns the full reference, the result schema, and the error-recovery table. Tool errors are structured JSON (`{code, message}`); an indicator with no pulses is a normal result, not an error. Every result is returned inline — the server writes no files and takes no path argument, so it works against a client with no filesystem of its own. You size the response: `limit` bounds a pulse list, `get_pulse` pages indicators with `limit` + `page`, and `context_top` / `references_top` control the aggregate cut.
+Tools: `lookup_indicator`, `get_pulse`, `search_pulses`, `cache_status`, `get_usage`. **Call `get_usage` first** — it returns the full reference, the result schema, and the error-recovery table. Tool errors are structured JSON (`{code, message, details}`): an argument error is `invalid_arguments` (or `missing_argument` for a required one left out) naming the argument in `details.argument`, names matched exactly, case included; an indicator with no pulses is a normal result, not an error. Every result is returned inline — the server writes no files and takes no path argument, so it works against a client with no filesystem of its own. You size the response: `limit` bounds a pulse list, `get_pulse` pages indicators with `limit` + `page`, and `context_top` / `references_top` control the aggregate cut.
 
 Register it with Claude Code:
 

@@ -1,14 +1,16 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/otx-lookup/internal/cache"
 	"github.com/nlink-jp/otx-lookup/internal/config"
@@ -67,9 +69,7 @@ func newServer(t *testing.T, stub *stubEngine) (*Server, *stubEngine) {
 // converse feeds newline-delimited requests and returns the decoded responses.
 func converse(t *testing.T, s *Server, requests ...string) []map[string]any {
 	t.Helper()
-	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return s.Serve(ctx, in, w)
-	}, strings.Join(requests, "\n"))
+	out := serveOverClient(t, openWith(t, s, client.Options{}), strings.Join(requests, "\n"))
 	var responses []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
 		if line == "" {
@@ -212,20 +212,18 @@ func TestLookupResultKeepsTheHonestyFields(t *testing.T) {
 	}
 }
 
-func TestMissingRequiredArgumentIsAnInvalidArgumentError(t *testing.T) {
-	s, _ := newServer(t, &stubEngine{})
-	for _, call := range []string{
-		`{"name":"lookup_indicator","arguments":{}}`,
-		`{"name":"get_pulse","arguments":{}}`,
-		`{"name":"search_pulses","arguments":{}}`,
-	} {
-		responses := converse(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+call+`}`)
-		payload, isErr := toolPayload(t, responses[0])
-		if !isErr {
-			t.Errorf("%s: not flagged as an error", call)
+// A required argument left out is mcptool's missing_argument naming it; one
+// given blank is the handler's invalid_arguments naming it, with its message.
+func TestMissingRequiredArgumentIsNamed(t *testing.T) {
+	cl := openWith(t, stubServer(t), client.Options{})
+	for tool, field := range map[string]string{"lookup_indicator": "indicator", "get_pulse": "pulse_id", "search_pulses": "query"} {
+		te := toolErr(t, cl, tool, `{}`)
+		if te.Code != mcptool.CodeMissingArgument || te.Details["argument"] != field || te.Message != `missing required argument "`+field+`"` {
+			t.Errorf("%s with no %s: %+v", tool, field, te)
 		}
-		if payload["code"] != CodeInvalidArgument {
-			t.Errorf("%s: code = %v, want %s", call, payload["code"], CodeInvalidArgument)
+		te = toolErr(t, cl, tool, `{"`+field+`":"  "}`)
+		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != field || te.Message != field+" is required" {
+			t.Errorf("%s with a blank %s: %+v", tool, field, te)
 		}
 	}
 }
@@ -235,30 +233,55 @@ func TestMissingRequiredArgumentIsAnInvalidArgumentError(t *testing.T) {
 // learn that it did nothing.
 func TestUnknownArgumentIsRejected(t *testing.T) {
 	s, _ := newServer(t, &stubEngine{lookup: &engine.Result{}})
-	responses := converse(t, s,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_indicator","arguments":{"indicator":"a.test","indicatorz":true}}}`)
-	payload, isErr := toolPayload(t, responses[0])
-	if !isErr || payload["code"] != CodeInvalidArgument {
-		t.Errorf("an unknown argument was accepted: %v", payload)
+	te := toolErr(t, openWith(t, s, client.Options{}), "lookup_indicator", `{"indicator":"a.test","indicatorz":true}`)
+	if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "indicatorz" || te.Message != `unknown argument "indicatorz"` {
+		t.Errorf("an unknown argument: %+v", te)
 	}
 }
 
-// Upstream failures keep their code, so an agent can branch on them.
-func TestUpstreamErrorCodesSurvive(t *testing.T) {
-	for _, tc := range []struct{ err, want string }{
-		{otx.CodeAuthRequired, otx.CodeAuthRequired},
-		{otx.CodeRateLimited, otx.CodeRateLimited},
-		{otx.CodeNotFound, otx.CodeNotFound},
+// The engine's refusal of an argument names it, with the engine's message
+// whole; a failure that is neither the caller's nor OTX's is internal_error,
+// not an argument error.
+func TestEngineErrorsKeepTheirMeaning(t *testing.T) {
+	for _, c := range []struct {
+		tool, args string
+		err        error
+		code, arg  string
+	}{
+		{"lookup_indicator", `{"indicator":"a.test"}`, &engine.ArgError{Arg: "indicator", Err: errors.New(`"a.test" is not a lookup target`)}, mcptool.CodeInvalidArguments, "indicator"},
+		{"lookup_indicator", `{"indicator":"8.8.8.8","sections":["whois"]}`, &engine.ArgError{Arg: "sections", Err: errors.New(`OTX has no "whois" section for IPv4`)}, mcptool.CodeInvalidArguments, "sections"},
+		{"get_pulse", `{"pulse_id":"x"}`, &engine.ArgError{Arg: "pulse_id", Err: errors.New("empty pulse id")}, mcptool.CodeInvalidArguments, "pulse_id"},
+		{"get_pulse", `{"pulse_id":"x"}`, errors.New("this engine has no pulse support"), mcptool.CodeInternal, ""},
+		{"search_pulses", `{"query":"x"}`, errors.New("this engine has no search support"), mcptool.CodeInternal, ""},
 	} {
-		s, _ := newServer(t, &stubEngine{err: &otx.Error{Code: tc.err, Message: "upstream says no"}})
-		responses := converse(t, s,
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_indicator","arguments":{"indicator":"a.test"}}}`)
-		payload, isErr := toolPayload(t, responses[0])
-		if !isErr {
-			t.Errorf("%s: not flagged as an error", tc.err)
+		s, _ := newServer(t, &stubEngine{err: c.err})
+		te := toolErr(t, openWith(t, s, client.Options{}), c.tool, c.args)
+		var arg any
+		if c.arg != "" {
+			arg = c.arg
 		}
-		if payload["code"] != tc.want {
-			t.Errorf("code = %v, want %v", payload["code"], tc.want)
+		if te.Code != c.code || te.Details["argument"] != arg || te.Message != c.err.Error() {
+			t.Errorf("%s %v: %+v, want %s naming %v", c.tool, c.err, te, c.code, arg)
+		}
+	}
+}
+
+// Upstream failures keep their code and message, on every tool, so an agent
+// can branch on them.
+func TestUpstreamErrorCodesSurvive(t *testing.T) {
+	for _, code := range []string{otx.CodeBadRequest, otx.CodeAuthRequired, otx.CodeNotFound, otx.CodeRateLimited,
+		otx.CodeUpstream, otx.CodeNetwork, otx.CodeDecode} {
+		up := &otx.Error{Code: code, Message: "upstream says no <&>"}
+		for _, call := range []struct{ tool, args string }{
+			{"lookup_indicator", `{"indicator":"a.test"}`},
+			{"get_pulse", `{"pulse_id":"x"}`},
+			{"search_pulses", `{"query":"x"}`},
+		} {
+			s, _ := newServer(t, &stubEngine{err: up})
+			te := toolErr(t, openWith(t, s, client.Options{}), call.tool, call.args)
+			if te.Code != code || te.Message != up.Error() {
+				t.Errorf("%s %s: %+v, want %s %q", call.tool, code, te, code, up.Error())
+			}
 		}
 	}
 }
@@ -356,14 +379,6 @@ func TestCacheStatusReportsTheConfiguration(t *testing.T) {
 		if _, ok := payload[k]; !ok {
 			t.Errorf("cache_status is missing %q: %v", k, payload)
 		}
-	}
-}
-
-func TestServeRefusesANilInput(t *testing.T) {
-	s, _ := newServer(t, &stubEngine{})
-	var out bytes.Buffer
-	if err := s.Serve(context.Background(), nil, &out); err == nil {
-		t.Error("a nil input stream was accepted")
 	}
 }
 
@@ -491,5 +506,19 @@ func TestContextTopRaisesTheAggregateCut(t *testing.T) {
 	}
 	if _, ok := payload["context_omitted"]; ok {
 		t.Errorf("nothing was omitted, so context_omitted must be absent: %v", payload["context_omitted"])
+	}
+}
+
+// A result is written as mcptool writes a value: one line, and <, > and &
+// kept as they are; get_usage is the manual as plain text.
+func TestResultsAreOneLineWithHTMLKept(t *testing.T) {
+	s, _ := newServer(t, &stubEngine{lookup: &engine.Result{Query: "https://a.test/?x=<b>&y"}})
+	cl := openWith(t, s, client.Options{})
+	text, isErr := callText(t, cl, "lookup_indicator", `{"indicator":"https://a.test/?x=<b>&y"}`)
+	if isErr || strings.Contains(text, "\n") || !strings.Contains(text, `"https://a.test/?x=<b>&y"`) {
+		t.Errorf("result text: %s", text)
+	}
+	if text, isErr := callText(t, cl, "get_usage", `{}`); isErr || text != UsageDoc() {
+		t.Error("get_usage is not the manual as plain text")
 	}
 }

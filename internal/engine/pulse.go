@@ -74,7 +74,7 @@ type PulseOptions struct {
 // which does return a count, and does need a key — was used.
 func (e *Engine) Pulse(ctx context.Context, id string, opts PulseOptions) (*PulseResult, error) {
 	if id == "" {
-		return nil, fmt.Errorf("empty pulse id")
+		return nil, &ArgError{"pulse_id", fmt.Errorf("empty pulse id")}
 	}
 	pf, ok := e.Fetcher.(PulseFetcher)
 	if !ok {

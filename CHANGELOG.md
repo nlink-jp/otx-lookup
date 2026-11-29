@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0002, organization ADR-031): arguments are decoded
+  before a tool runs and the server is run by mcptool's `serve.Run`. What a
+  client sees:
+  - **Argument errors have mcptool's two codes**: `indicator`, `pulse_id` or
+    `query` left out (or `null`) is `missing_argument`; a blank one, an
+    unparseable indicator, a section the indicator type does not have, an
+    unknown argument or a wrong type is `invalid_arguments` — in place of
+    `invalid_argument`. `details.argument` names the argument; the messages
+    are today's, except that a missing one is worded `missing required
+    argument "…"` and an unknown or wrong-typed one `unknown argument "…"` /
+    `argument "…" must be …`. OTX's own codes (`bad_request`,
+    `auth_required`, `not_found`, `rate_limited`, `upstream_error`,
+    `network_error`, `decode_error`) stay.
+  - Results are JSON on one line (no indentation), and `<`, `>` and `&` arrive
+    unescaped: in result values (the echoed query, and the pulse names,
+    descriptions, authors, tags, references and other text the community
+    wrote, and the extra `sections` OTX answered) and in error messages (upstream's own text, and those that quote
+    the caller's indicator). The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Fixed
+
+- A failure that was neither the caller's nor OTX's — a result that could not
+  be encoded, an internal error — came back as `invalid_argument`, telling
+  the caller to fix arguments that were fine. It is `internal_error`.
+
 ### Security
 
 - **A redirect to another host no longer carries the API key.** net/http

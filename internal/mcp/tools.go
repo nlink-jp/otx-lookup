@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/otx-lookup/internal/engine"
 	"github.com/nlink-jp/otx-lookup/internal/otx"
@@ -21,10 +22,6 @@ const (
 	ToolCacheStatus     = "cache_status"
 	ToolGetUsage        = "get_usage"
 )
-
-// CodeInvalidArgument is this layer's own error code; the rest come from the
-// otx package so an agent sees one vocabulary end to end.
-const CodeInvalidArgument = "invalid_argument"
 
 const instructions = `otx-lookup attaches campaign context to an indicator of compromise by reading ` +
 	`the community reports ("pulses") of the LevelBlue Open Threat Exchange: which adversary, ` +
@@ -138,30 +135,58 @@ func toolDefinitions() []map[string]any {
 	})
 }
 
-func (s *Server) dispatch(ctx context.Context, name string, args json.RawMessage) (any, error) {
-	switch name {
-	case ToolLookupIndicator:
-		return s.lookupIndicator(ctx, args)
-	case ToolGetPulse:
-		return s.getPulse(ctx, args)
-	case ToolSearchPulses:
-		return s.searchPulses(ctx, args)
-	case ToolCacheStatus:
-		// No arguments — which still means "none", not "any".
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return nil, err
-		}
-		return s.cacheStatus()
-	case ToolGetUsage:
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return nil, err
-		}
-		return rawText(UsageDoc()), nil
-	default:
-		// Not reached: the protocol layer refuses a tool it did not register
-		// (-32602), so an unknown tool never reaches the model as a result.
-		return nil, argErrorf("unknown tool %q", name)
+// register adds every tool of toolDefinitions to ms, in order, each with its
+// arguments decoded by mcptool before the handler runs (ADR-0002).
+func (s *Server) register(ms *mcptool.Server) error {
+	handlers := map[string]func(t mcptool.Tool) error{
+		ToolLookupIndicator: func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.lookupIndicator) },
+		ToolGetPulse:        func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.getPulse) },
+		ToolSearchPulses:    func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.searchPulses) },
+		ToolCacheStatus: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return s.cacheStatus(), nil })
+		},
+		// get_usage returns the manual itself, which is Markdown rather than a
+		// JSON document — wrapping it in JSON would only make it harder to read.
+		ToolGetUsage: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return mcptool.Text(UsageDoc()), nil })
+		},
 	}
+	for _, def := range toolDefinitions() {
+		name, _ := def["name"].(string)
+		desc, _ := def["description"].(string)
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+		add, ok := handlers[name]
+		if !ok {
+			return fmt.Errorf("tool %s has no handler", name)
+		}
+		if err := add(mcptool.Tool{Name: name, Description: desc, InputSchema: schema}); err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// argErr is an argument error the handler finds: invalid_arguments naming
+// the argument (ADR-0002).
+func argErr(name, msg string) error {
+	return mcptool.NewError(mcptool.CodeInvalidArguments, msg).With("argument", name)
+}
+
+// toolError gives an engine error its code. The engine names an argument it
+// refused (engine.ArgError); OTX's own failures keep their codes; anything
+// else is a failure of this server's, not of the caller's arguments.
+func toolError(err error) error {
+	var ae *engine.ArgError
+	if errors.As(err, &ae) {
+		return argErr(ae.Arg, err.Error())
+	}
+	if code := otx.Code(err); code != "" {
+		return mcptool.NewError(code, err.Error())
+	}
+	return mcptool.NewError(mcptool.CodeInternal, err.Error())
 }
 
 type lookupArgs struct {
@@ -174,13 +199,9 @@ type lookupArgs struct {
 	ReferencesTop int      `json:"references_top"`
 }
 
-func (s *Server) lookupIndicator(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a lookupArgs
-	if err := decodeArgs(raw, &a); err != nil {
-		return nil, err
-	}
+func (s *Server) lookupIndicator(ctx context.Context, a lookupArgs) (any, error) {
 	if strings.TrimSpace(a.Indicator) == "" {
-		return nil, argErrorf("indicator is required")
+		return nil, argErr("indicator", "indicator is required")
 	}
 
 	res, err := s.New(a.Anonymous).Lookup(ctx, a.Indicator, engine.Options{
@@ -189,7 +210,7 @@ func (s *Server) lookupIndicator(ctx context.Context, raw json.RawMessage) (any,
 		Refresh:  a.Refresh,
 	})
 	if err != nil {
-		return nil, err
+		return nil, toolError(err)
 	}
 	return s.trimLookup(res, a), nil
 }
@@ -311,13 +332,9 @@ type pulseArgs struct {
 	Refresh    bool   `json:"refresh"`
 }
 
-func (s *Server) getPulse(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a pulseArgs
-	if err := decodeArgs(raw, &a); err != nil {
-		return nil, err
-	}
+func (s *Server) getPulse(ctx context.Context, a pulseArgs) (any, error) {
 	if strings.TrimSpace(a.PulseID) == "" {
-		return nil, argErrorf("pulse_id is required")
+		return nil, argErr("pulse_id", "pulse_id is required")
 	}
 
 	res, err := s.New(a.Anonymous).Pulse(ctx, a.PulseID, engine.PulseOptions{
@@ -327,7 +344,7 @@ func (s *Server) getPulse(ctx context.Context, raw json.RawMessage) (any, error)
 		Refresh:    a.Refresh,
 	})
 	if err != nil {
-		return nil, err
+		return nil, toolError(err)
 	}
 	return res, nil
 }
@@ -339,18 +356,18 @@ type searchArgs struct {
 	Anonymous bool   `json:"anonymous"`
 }
 
-func (s *Server) searchPulses(ctx context.Context, raw json.RawMessage) (any, error) {
-	var a searchArgs
-	if err := decodeArgs(raw, &a); err != nil {
-		return nil, err
-	}
+func (s *Server) searchPulses(ctx context.Context, a searchArgs) (any, error) {
 	if strings.TrimSpace(a.Query) == "" {
-		return nil, argErrorf("query is required")
+		return nil, argErr("query", "query is required")
 	}
-	return s.New(a.Anonymous).Search(ctx, a.Query, a.Page, a.Limit)
+	res, err := s.New(a.Anonymous).Search(ctx, a.Query, a.Page, a.Limit)
+	if err != nil {
+		return nil, toolError(err)
+	}
+	return res, nil
 }
 
-func (s *Server) cacheStatus() (any, error) {
+func (s *Server) cacheStatus() any {
 	st := s.Cache.Stat()
 	return map[string]any{
 		"dir":       st.Dir,
@@ -362,109 +379,5 @@ func (s *Server) cacheStatus() (any, error) {
 		"has_key":   s.Cfg.HasKey(),
 		"note": "The TTL is applied at read time, so lowering it in the config expires " +
 			"entries already on disk. Keyed and anonymous answers are cached separately.",
-	}, nil
-}
-
-func decodeArgs(raw json.RawMessage, into any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return argErrorf("%v", err)
-	}
-	// encoding/json matches names case-insensitively, so a name in another
-	// case would reach the declared argument. The schema names each one
-	// exactly; refuse any other spelling by name, as an undeclared one is.
-	var names map[string]json.RawMessage
-	if json.Unmarshal(raw, &names) == nil {
-		declared := argNames(into)
-		for n := range names {
-			if !declared(n) {
-				return argErrorf("json: unknown field %q", n)
-			}
-		}
-	}
-	return nil
-}
-
-type argError struct{ msg string }
-
-func (e *argError) Error() string { return e.msg }
-
-func argErrorf(format string, args ...any) error {
-	return &argError{msg: fmt.Sprintf(format, args...)}
-}
-
-// structuredError maps an error onto the {code, message} pair an agent sees.
-func structuredError(err error) map[string]string {
-	var ae *argError
-	if errors.As(err, &ae) {
-		return map[string]string{"code": CodeInvalidArgument, "message": ae.msg}
-	}
-	if code := otx.Code(err); code != "" {
-		return map[string]string{"code": code, "message": err.Error()}
-	}
-	return map[string]string{"code": CodeInvalidArgument, "message": err.Error()}
-}
-
-// argNames reports whether a name is an argument the decode target declares,
-// spelt as declared. A field with an explicit json name accepts that name
-// exactly; a field without one is matched as encoding/json matches it (any
-// case), since no spelling is declared for it; an embedded struct's fields
-// count as the target's own; "-" fields are not arguments. A target that is
-// not a struct (a map, say) declares no names, so every name passes here and
-// is left to the decoder.
-func argNames(into any) func(string) bool {
-	t := reflect.TypeOf(into)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return func(string) bool { return true }
-	}
-	exact := map[string]bool{}
-	var loose []string
-	var walk func(reflect.Type)
-	walk = func(t reflect.Type) {
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, _, _ := strings.Cut(tag, ",")
-			if f.Anonymous && name == "" {
-				ft := f.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
-				}
-				if ft.Kind() == reflect.Struct {
-					walk(ft)
-					continue
-				}
-			}
-			if !f.IsExported() {
-				continue
-			}
-			if name == "" {
-				loose = append(loose, f.Name)
-			} else {
-				exact[name] = true
-			}
-		}
-	}
-	walk(t)
-	return func(n string) bool {
-		if exact[n] {
-			return true
-		}
-		for _, l := range loose {
-			if strings.EqualFold(l, n) {
-				return true
-			}
-		}
-		return false
 	}
 }

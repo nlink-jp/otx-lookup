@@ -115,7 +115,7 @@ bbc.co.uk  [domain]  22 pulses held, 1 shown  CAPPED
 otx-lookup mcp
 ```
 
-ツール: `lookup_indicator` / `get_pulse` / `search_pulses` / `cache_status` / `get_usage`。**まず `get_usage` を呼ぶこと** — 完全なリファレンス、結果スキーマ、エラー復旧表が返る。tool エラーは構造化 JSON（`{code, message}`）。pulse が 0 件なのは正常な結果であってエラーではない。結果は常にインラインで返る — サーバーはファイルを書かずパス引数も取らないので、ファイルシステムを持たないクライアントでも動作する。応答量は呼び出し側が決める: `limit` が pulse 一覧を、`get_pulse` は `limit` + `page` で indicator をページングし、`context_top` / `references_top` が集計の打ち切りを制御する。
+ツール: `lookup_indicator` / `get_pulse` / `search_pulses` / `cache_status` / `get_usage`。**まず `get_usage` を呼ぶこと** — 完全なリファレンス、結果スキーマ、エラー復旧表が返る。tool エラーは構造化 JSON（`{code, message, details}`）で、引数の誤りは `invalid_arguments`（必須の引数が無ければ `missing_argument`）として `details.argument` に名前を挙げる（名前は大文字小文字まで正確に照合）。pulse が 0 件なのは正常な結果であってエラーではない。結果は常にインラインで返る — サーバーはファイルを書かずパス引数も取らないので、ファイルシステムを持たないクライアントでも動作する。応答量は呼び出し側が決める: `limit` が pulse 一覧を、`get_pulse` は `limit` + `page` で indicator をページングし、`context_top` / `references_top` が集計の打ち切りを制御する。
 
 Claude Code への登録:
 

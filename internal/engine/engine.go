@@ -152,10 +152,10 @@ func (r *Result) EmptyButUnverified() bool { return !r.HasPulses() && r.Incomple
 func (e *Engine) Lookup(ctx context.Context, target string, opts Options) (*Result, error) {
 	ind, err := indicator.Classify(target)
 	if err != nil {
-		return nil, err
+		return nil, &ArgError{"indicator", err}
 	}
 	if err := e.validateSections(ind, opts.Sections); err != nil {
-		return nil, err
+		return nil, &ArgError{"sections", err}
 	}
 
 	limit := opts.Limit

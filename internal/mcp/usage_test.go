@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/otx-lookup/internal/otx"
 )
 
@@ -46,7 +48,9 @@ func TestUsageDocumentsEveryArgument(t *testing.T) {
 func TestUsageDocumentsEveryErrorCode(t *testing.T) {
 	doc := UsageDoc()
 	codes := []string{
-		CodeInvalidArgument,
+		mcptool.CodeInvalidArguments,
+		mcptool.CodeMissingArgument,
+		mcptool.CodeInternal,
 		otx.CodeBadRequest,
 		otx.CodeAuthRequired,
 		otx.CodeNotFound,
@@ -56,8 +60,10 @@ func TestUsageDocumentsEveryErrorCode(t *testing.T) {
 		otx.CodeDecode,
 	}
 	for _, c := range codes {
-		if !strings.Contains(doc, c) {
-			t.Errorf("usage.md has no recovery guidance for the error code %q", c)
+		// A row of the recovery table, matched with its closing backtick so
+		// invalid_argument would not pass for invalid_arguments.
+		if !strings.Contains(doc, "| `"+c+"` |") {
+			t.Errorf("usage.md's recovery table has no row for the error code %q", c)
 		}
 	}
 }
@@ -165,4 +171,11 @@ func mentionsQuality(desc string) bool {
 		}
 	}
 	return false
+}
+
+// No row is left for the retired invalid_argument, which no tool answers with.
+func TestUsageNamesNoRetiredCode(t *testing.T) {
+	if strings.Contains(UsageDoc(), "`invalid_argument`") {
+		t.Error("usage.md still names invalid_argument")
+	}
 }
