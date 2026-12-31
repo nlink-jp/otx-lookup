@@ -31,7 +31,7 @@ make vuln            # govulncheck over the build; `make package` runs it first 
 make verify-release  # gate: notarized, fresh, runs at this version, clean linux archives (run before upload)
 ```
 
-Go 1.27.4. No third-party dependencies: the standard library and the organization's modules `github.com/nlink-jp/mcp` for the MCP protocol (organization ADR-030; ADR-0001) and `github.com/nlink-jp/mcptool` for the tool conventions (organization ADR-031; ADR-0002). Other shared code
+Go 1.27.5. No third-party dependencies: the standard library and the organization's modules `github.com/nlink-jp/mcp` for the MCP protocol (organization ADR-030; ADR-0001) and `github.com/nlink-jp/mcptool` for the tool conventions (organization ADR-031; ADR-0002). Other shared code
 (the release scripts, the sectioned-TOML reader) is vendored from sibling projects rather than imported, matching the series.
 
 ## Tests
